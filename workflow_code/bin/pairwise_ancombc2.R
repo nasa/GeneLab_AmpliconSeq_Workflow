@@ -298,26 +298,28 @@ rename_ancombc_columns <- function(col_names, group, ref_group, is_two_group = F
 
 
 
-find_bad_taxa <- function(cnd){
-  # cnd ~ condition
-  #print("======cnd==========")
-  #print(cnd)
-  #print("======split_res==========")
-  split_res <- strsplit(conditionMessage(cnd), "\n")
-  #print(split_res)
-  #print("========================")
-  if(split_res == "replacement has 0 rows, data has 1" || 
-     split_res == "All taxa contain structural zeros") { 
-    
+find_bad_taxa <- function(cnd, data){
+  msg <- conditionMessage(cnd)
+  if(msg %in% c("replacement has 0 rows, data has 1",
+                "All taxa contain structural zeros")) {
     return(
-      list(res_pair=data.frame(taxon=split_res, lfc=NA, se=NA,
-                          W=NA, p=NA, q=NA, diff=NA, pass_ss=NA))
+      list(res_pair=data.frame(taxon=msg, lfc=NA, se=NA,
+                               W=NA, p=NA, q=NA, diff=NA, pass_ss=NA))
     )
   }
-  
-  bad_taxa <- split_res[[c(1L, 2L)]]
-  bad_taxa <- .subset2(strsplit(bad_taxa, ", "), 1L)
-  return(bad_taxa)
+
+  lines <- strsplit(msg, "\n", fixed=TRUE)[[1L]]
+  if(length(lines) < 2L) {
+    stop(cnd)
+  }
+
+  bad_taxa <- strsplit(lines[[2L]], ", ", fixed=TRUE)[[1L]]
+  taxa <- rownames(data)
+  if(length(bad_taxa) == 0L || any(!nzchar(bad_taxa)) ||
+     length(taxa) == 0L || !all(bad_taxa %in% taxa)) {
+    stop(cnd)
+  }
+  bad_taxa
 }
 
 # A function to run ANCOMBC2 while handling common errors
@@ -327,9 +329,8 @@ ancombc2 <- function(data, ...) {
     error = function(cnd) {
       
       
-      res  <- find_bad_taxa(cnd)
-      if( is.data.frame(res[[1]]) ){
-        # Returns a manually created empty data.frame
+      res <- find_bad_taxa(cnd, data)
+      if(is.list(res) && is.data.frame(res$res_pair)) {
         return(res)
       }else{
         # Returns the names of the bad taxa to exclude from further analysis
@@ -341,8 +342,11 @@ ancombc2 <- function(data, ...) {
         ANCOMBC::ancombc2(data = data[!rownames(data) %in% bad_taxa, ], ...),
         
         error = function(cnd) {
-          # Returns a manually created empty data.frame
-          find_bad_taxa(cnd)
+          res <- find_bad_taxa(cnd, data)
+          if(is.list(res) && is.data.frame(res$res_pair)) {
+            return(res)
+          }
+          stop(cnd)
         })
       
       
