@@ -553,25 +553,78 @@ walk2(.x = relAbundance_tbs_rare_grouped, .y = taxon_levels,
                           legend_text_size <- calculate_legend_text_size(
                             df %>% pull(!!sym(taxon_level)) %>% unique()
                           )
+                          # Determine the number of groups and set the number of rows for facet wrapping accordingly
+                          n_groups <- dplyr::n_distinct(df[[groups_colname]])
+                          nrows <- if (number_of_samples > 60 && n_groups > 1) 2 else 1
+                          
                           p <- ggplot(data =  df, mapping = aes(x= !!sym(x), y=!!sym(y) )) +
                                geom_col(aes(fill = !!sym(taxon_level) )) + 
-                               facet_wrap(facet_by, scales = "free",
-                                          nrow = 1, labeller = label_wrap_gen(width=10)) +
                                publication_format +
                                theme(legend.text = element_text(size = legend_text_size,
                                                                 face = 'bold',
                                                                 color = 'black')) +
                                labs(x = x_lab , y = y_lab, fill= tools::toTitleCase(taxon_level)) + 
-                               scale_fill_manual(values = custom_palette,
-                                                 guide = legend_guide) +
+                               # Keep taxon colors consistent between rows
+                               scale_fill_manual(
+                                 values = custom_palette,
+                                 guide = legend_guide,
+                                 limits = if (nrows > 1) {
+                                   sort(unique(df[[taxon_level]]), na.last = TRUE)
+                                 } else { NULL }
+                                ) +
                                theme(axis.text.x=element_text(
                                  margin=margin(t=0.5,r=0,b=0,l=0,unit ="cm"),
                                  angle = 90, 
-                                 hjust = 0.5, vjust = 0.5)) + 
+                                 hjust = 1, vjust = 1)) + 
                                labs(x=NULL)
+
+                          # Retain the original layout for small datasets
+                          if (nrows == 1) {
+                            p <- p + facet_wrap(
+                              facet_by, scales = "free", nrow = 1,
+                              labeller = label_wrap_gen(width = 10)
+                            )
+                            plot_height <- 8.5
+                          } else {
+                            # Split groups into rows and size panels by sample count
+                            group_sizes <- df %>%
+                              distinct(samples, !!sym(groups_colname)) %>%
+                              count(!!sym(groups_colname), name = "n") %>%
+                              arrange(!!sym(groups_colname))
+                            
+                            groups_per_row <- ceiling(nrow(group_sizes) / nrows)
+                            group_sizes$row <- ceiling(seq_len(nrow(group_sizes)) / groups_per_row)
+                            
+                            row_plots <- lapply(unique(group_sizes$row), function(row_number) {
+                              groups <- group_sizes[[groups_colname]][group_sizes$row == row_number]
+                              row_plot <- p
+                              row_plot$data <- df[df[[groups_colname]] %in% groups, ]
+                              
+                              row_plot +
+                                facet_grid(
+                                  cols = vars(!!sym(groups_colname)),
+                                  scales = "free_x", space = "free_x",
+                                  labeller = label_wrap_gen(width = 10)
+                                ) +
+                                coord_cartesian(ylim = c(0, 100))
+                            })
+                            
+                            p <- patchwork::wrap_plots(row_plots, ncol = 1, guides = "collect") &
+                              theme(legend.position = "right")
+                            
+                            # Estimate width from font size and the busiest row
+                            max_samples_per_row <- max(tapply(group_sizes$n, group_sizes$row, sum))
+                            axis_font_pt <- 16
+                            sample_spacing_in <- 1.2 * axis_font_pt / 72
+                            plot_width <- max(36, max_samples_per_row * sample_spacing_in + 6)
+                            
+                            # Allow space for labels in each row
+                            row_height <- 8.5 + max(0, max(nchar(samples_order)) - 20) * 0.1
+                            plot_height <- length(row_plots) * row_height
+                          }
                           
                           ggsave(filename = glue("{taxonomy_plots_out_dir}/{output_prefix}samples_{taxon_level}{assay_suffix}.png"),
-                                 plot=p, width = plot_width, height = 8.5,
+                                 plot=p, width = plot_width, height = plot_height,
                                  dpi = 300, limitsize = FALSE)
                           
                            })
